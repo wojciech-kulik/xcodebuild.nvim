@@ -61,6 +61,7 @@ Picker Actions ································�
 Utils For Pickers ································ |xcodebuild.ui.pickers_utils|
 Helpers ··················································· |xcodebuild.helpers|
 Lua Utils ···················································· |xcodebuild.util|
+Background Tasks ······························· |xcodebuild.project.background|
 Project Formats ··································· |xcodebuild.project.formats|
 Project Format: pbxproj ··················· |xcodebuild.project.formats.pbxproj|
 Project Format: xcproj (JSON) ·············· |xcodebuild.project.formats.xcproj|
@@ -2314,6 +2315,10 @@ change files on disk. These without arguments are interactive and
 perform changes on disk too.
 
 All actions send notifications to the user.
+
+Updating a project in the JSON format takes a while, so it's done in the background,
+and functions return before the project file is updated. Updates are executed one by one.
+Functions returning targets are synchronous and don't wait for pending updates.
 
 Additionally, the `Project Manager` will try predicting targets for newly created files based on their location.
 If you prefer to select targets manually, you can always disable it in the configuration using
@@ -5573,6 +5578,56 @@ M.get_project_root()                          *xcodebuild.util.get_project_root*
 
 
 ==============================================================================
+Background Tasks                                 *xcodebuild.project.background*
+
+This module runs updates of the Xcode project without blocking Neovim.
+
+Tasks are executed one by one, because each of them modifies the same project file.
+A task that doesn't call |xcodebuild.project.background.system| finishes immediately
+if there are no other pending tasks.
+
+Neovim waits for pending tasks before closing.
+
+M.is_busy()                              *xcodebuild.project.background.is_busy*
+  Checks if there are any running or pending tasks.
+
+  Returns: ~
+    (boolean)
+
+
+M.wait({timeout})                           *xcodebuild.project.background.wait*
+  Blocks until all tasks are finished.
+
+  Parameters: ~
+    {timeout}  (number) in milliseconds
+
+  Returns: ~
+    (boolean)   false if the timeout has been reached or the user interrupted waiting
+
+
+M.run({task}, {callback})                    *xcodebuild.project.background.run*
+  Adds the {task} to the queue and starts it if there are no other tasks.
+
+  Parameters: ~
+    {task}      (function)
+    {callback}  (function|nil) called with the result of the {task}, before starting the next one
+
+
+M.system({cmd})                           *xcodebuild.project.background.system*
+  Runs the command and returns its output (stdout and stderr) and exit code.
+
+  Neovim is not blocked if the function is called from a task.
+  Otherwise, the command is executed synchronously.
+
+  Parameters: ~
+    {cmd}  (string[])
+
+  Returns: ~
+    (string)  output
+    (number)  exitCode
+
+
+==============================================================================
 Project Formats                                     *xcodebuild.project.formats*
 
 This module detects the format of the Xcode project file and returns
@@ -5689,6 +5744,9 @@ is modified directly on a temporary copy, which is then validated and formatted
 by Xcode (`xcodebuild -convert-project`). The original file is replaced
 only if Xcode accepts the updated project.
 
+These commands are slow, so updates should be executed using |xcodebuild.project.background|
+to avoid blocking Neovim.
+
                                 *xcodebuild.project.formats.xcproj.XcprojFormat*
 XcprojFormat : XcodeProjectFormat
 
@@ -5713,6 +5771,7 @@ XcprojDocument
     {project}  (string) path to `.xcodeproj`
     {rootDir}  (string)
     {json}     (table)
+    {content}  (string[]) original content of the project file
     {root}     (XcprojNode)
     {nodes}    (XcprojNode[]) all items, parents always precede their children
 

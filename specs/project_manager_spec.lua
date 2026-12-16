@@ -1,7 +1,8 @@
 ---@diagnostic disable: duplicate-set-field
 
 local assert = require("luassert")
-local manager = require("xcodebuild.project.manager")
+local background = require("xcodebuild.project.background")
+local projectManager = require("xcodebuild.project.manager")
 local util = require("xcodebuild.util")
 local cwd = vim.fn.getcwd()
 local pickerReceivedItems = nil
@@ -13,6 +14,17 @@ local before_each = busted.before_each
 local after_each = busted.after_each
 local it = busted.it
 local describe = busted.describe
+
+---Project manager that waits until the project is updated.
+local manager = setmetatable({}, {
+  __index = function(_, name)
+    return function(...)
+      local result = projectManager[name](...)
+      assert(background.wait(10000), "The project has not been updated on time")
+      return result
+    end
+  end,
+})
 
 ---@param filepath string
 local function setFilePath(filepath)

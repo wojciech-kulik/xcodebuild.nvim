@@ -10,9 +10,13 @@
 ---is modified directly on a temporary copy, which is then validated and formatted
 ---by Xcode (`xcodebuild -convert-project`). The original file is replaced
 ---only if Xcode accepts the updated project.
+---
+---These commands are slow, so updates should be executed using |xcodebuild.project.background|
+---to avoid blocking Neovim.
 ---@brief ]]
 
 local util = require("xcodebuild.util")
+local background = require("xcodebuild.project.background")
 local notifications = require("xcodebuild.broadcasting.notifications")
 
 ---@class XcprojFormat: XcodeProjectFormat
@@ -31,6 +35,7 @@ local M = {}
 ---@field project string path to `.xcodeproj`
 ---@field rootDir string
 ---@field json table
+---@field content string[] original content of the project file
 ---@field root XcprojNode
 ---@field nodes XcprojNode[] all items, parents always precede their children
 
@@ -145,8 +150,8 @@ local function run(project, command, argument)
     vim.list_extend(cmd, { "--", argument })
   end
 
-  local output = vim.fn.system(cmd)
-  if vim.v.shell_error ~= 0 then
+  local output, exitCode = background.system(cmd)
+  if exitCode ~= 0 then
     fail(vim.trim(output))
   end
 end
@@ -179,6 +184,7 @@ end
 ---@return XcprojDocument
 local function load(project)
   project = normalize(vim.fn.fnamemodify(project, ":p"))
+  local content = vim.fn.readfile(project .. "/project.xcproj", "b")
 
   -- The project file uses JSON5, so it must be converted to JSON first.
   local output =
@@ -209,7 +215,14 @@ local function load(project)
 
   add_nodes(json.files, root)
 
-  return { project = project, rootDir = rootDir, json = json, root = root, nodes = nodes }
+  return {
+    project = project,
+    rootDir = rootDir,
+    json = json,
+    content = content,
+    root = root,
+    nodes = nodes,
+  }
 end
 
 ---Validates and formats the updated JSON using Xcode.
@@ -223,8 +236,9 @@ local function save(doc)
   vim.fn.mkdir(tempProject, "p")
   vim.fn.writefile({ vim.json.encode(doc.json) }, tempFile)
 
-  local output = vim.fn.system({ "xcodebuild", "-project", tempProject, "-convert-project", "xcproj" })
-  local success = vim.v.shell_error == 0
+  local output, exitCode =
+    background.system({ "xcodebuild", "-project", tempProject, "-convert-project", "xcproj" })
+  local success = exitCode == 0
   local content = success and vim.fn.readfile(tempFile, "b")
   vim.fn.delete(tempDir, "rf")
 
@@ -233,8 +247,15 @@ local function save(doc)
     fail("Xcode rejected the updated project:\n" .. vim.trim(reason))
   end
 
-  if vim.fn.writefile(content, doc.project .. "/project.xcproj", "b") ~= 0 then
-    fail("Could not write to " .. doc.project .. "/project.xcproj")
+  local projectFile = doc.project .. "/project.xcproj"
+
+  -- Xcode or git could update the project while the changes were being validated.
+  if not vim.deep_equal(vim.fn.readfile(projectFile, "b"), doc.content) then
+    fail("The project has been changed by another program. Please try again.")
+  end
+
+  if vim.fn.writefile(content, projectFile, "b") ~= 0 then
+    fail("Could not write to " .. projectFile)
   end
 end
 

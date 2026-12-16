@@ -13,6 +13,10 @@
 ---
 ---All actions send notifications to the user.
 ---
+---Updating a project in the JSON format takes a while, so it's done in the background,
+---and functions return before the project file is updated. Updates are executed one by one.
+---Functions returning targets are synchronous and don't wait for pending updates.
+---
 ---Additionally, the `Project Manager` will try predicting targets for newly created files based on their location.
 ---If you prefer to select targets manually, you can always disable it in the configuration using
 ---`project_manager.guess_target`.
@@ -23,6 +27,7 @@
 local util = require("xcodebuild.util")
 local helpers = require("xcodebuild.helpers")
 local projectConfig = require("xcodebuild.project.config")
+local background = require("xcodebuild.project.background")
 local formats = require("xcodebuild.project.formats")
 local notifications = require("xcodebuild.broadcasting.notifications")
 local pickers = require("xcodebuild.ui.pickers")
@@ -118,6 +123,29 @@ local function run(paths, action, ...)
   return formats.for_project(project)[action](project, ...)
 end
 
+---Works like `run`, but it waits for pending updates and doesn't block Neovim
+---if the format of the project supports it.
+---@param paths string[]
+---@param action string function name from `XcodeProjectFormat`
+---@param params any[] arguments passed to the {action} after the project path
+---@param callback function|nil called with the result of the {action}
+local function run_in_background(paths, action, params, callback)
+  local project = get_project(paths)
+
+  background.run(function()
+    return formats.for_project(project)[action](project, params[1], params[2], params[3], params[4])
+  end, callback)
+end
+
+---Returns a function that sends a notification.
+---@param message string
+---@return function
+local function notify(message)
+  return function()
+    notifications.send(message)
+  end
+end
+
 ---Validates the project and checks if the tool required
 ---to update the project selected for {path} is installed.
 ---If not, sends an error notification.
@@ -193,7 +221,7 @@ function M.add_file_to_targets(filepath, targets)
     return
   end
 
-  run({ filepath }, "add_file", filepath, targets, false, false)
+  run_in_background({ filepath }, "add_file", { filepath, targets, false, false })
 end
 
 ---Returns all project targets.
@@ -215,6 +243,11 @@ end
 ---@param callback function(targets: string[])
 ---@param closeCallback function|nil
 local function show_target_picker(filename, targets, callback, closeCallback)
+  -- Makes sure that the update started by {callback} is finished.
+  local function notify_closed()
+    background.run(function() end, closeCallback)
+  end
+
   local autocmd = vim.api.nvim_create_autocmd("BufWinLeave", {
     group = vim.api.nvim_create_augroup("project-manager-add-file", { clear = true }),
     pattern = "*",
@@ -225,7 +258,7 @@ local function show_target_picker(filename, targets, callback, closeCallback)
         or vim.bo.filetype == "fzf"
         or vim.bo.filetype == "snacks_picker_input"
       then
-        util.call(closeCallback)
+        notify_closed()
       end
     end,
   })
@@ -239,7 +272,7 @@ local function show_target_picker(filename, targets, callback, closeCallback)
   -- The target has been selected automatically, so we can remove the autocmd.
   if not pickerShown then
     vim.api.nvim_del_autocmd(autocmd)
-    util.call(closeCallback)
+    notify_closed()
   end
 end
 
@@ -263,23 +296,27 @@ function M.add_file(filepath, callback, opts)
   ---@param targets string[]|nil
   local function addFileWithTargetPicker(targets)
     show_target_picker(filename, targets, function(selectedTargets)
-      run({ filepath }, "add_file", filepath, selectedTargets, false, true)
-      notifications.send(
-        '"' .. filename .. '" has been added to target(s): ' .. table.concat(selectedTargets, ", ")
+      run_in_background(
+        { filepath },
+        "add_file",
+        { filepath, selectedTargets, false, true },
+        notify('"' .. filename .. '" has been added to target(s): ' .. table.concat(selectedTargets, ", "))
       )
     end, callback)
   end
 
   local function addFileWithGuessing()
-    local output = run({ filepath }, "add_file", filepath, {}, true, opts.createGroups)
+    local params = { filepath, {}, true, opts.createGroups }
 
-    if #output == 0 or output[1] == "" then
-      local targets = run({}, "list_targets")
-      addFileWithTargetPicker(targets)
-    else
-      notifications.send('"' .. filename .. '" has been added to target(s): ' .. table.concat(output, ", "))
-      util.call(callback)
-    end
+    run_in_background({ filepath }, "add_file", params, function(output)
+      if #output == 0 or output[1] == "" then
+        local targets = run({}, "list_targets")
+        addFileWithTargetPicker(targets)
+      else
+        notifications.send('"' .. filename .. '" has been added to target(s): ' .. table.concat(output, ", "))
+        util.call(callback)
+      end
+    end)
   end
 
   if config.guess_target then
@@ -309,11 +346,19 @@ function M.move_or_rename_file(oldFilePath, newFilePath)
   local newDir = vim.fn.fnamemodify(newFilePath, ":h")
 
   if oldDir ~= newDir then
-    run({ oldFilePath, newFilePath }, "move_file", oldFilePath, newFilePath)
-    notifications.send("File has been moved")
+    run_in_background(
+      { oldFilePath, newFilePath },
+      "move_file",
+      { oldFilePath, newFilePath },
+      notify("File has been moved")
+    )
   else
-    run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
-    notifications.send("File has been renamed")
+    run_in_background(
+      { oldFilePath, newFilePath },
+      "rename_file",
+      { oldFilePath, newFilePath },
+      notify("File has been renamed")
+    )
   end
 end
 
@@ -325,8 +370,12 @@ function M.rename_file(oldFilePath, newFilePath)
     return
   end
 
-  run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
-  notifications.send("File has been renamed")
+  run_in_background(
+    { oldFilePath, newFilePath },
+    "rename_file",
+    { oldFilePath, newFilePath },
+    notify("File has been renamed")
+  )
 end
 
 ---Renames the current file in the project and on disk.
@@ -345,10 +394,14 @@ function M.rename_current_file()
   end
 
   local newFilePath = vim.fn.expand("%:p:h") .. "/" .. newFilename
-  run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
+  run_in_background(
+    { oldFilePath, newFilePath },
+    "rename_file",
+    { oldFilePath, newFilePath },
+    notify("File has been renamed")
+  )
   vim.fn.rename(oldFilePath, newFilePath)
   replace_file(newFilePath)
-  notifications.send("File has been renamed")
 end
 
 ---Deletes the file from the project.
@@ -358,8 +411,7 @@ function M.delete_file(filepath)
     return
   end
 
-  run({ filepath }, "delete_file", filepath)
-  notifications.send("File has been deleted")
+  run_in_background({ filepath }, "delete_file", { filepath }, notify("File has been deleted"))
 end
 
 ---Deletes the current file from the project and disk.
@@ -374,10 +426,9 @@ function M.delete_current_file()
   vim.cmd("echom ''")
 
   if input == "y" then
-    run({ filepath }, "delete_file", filepath)
+    run_in_background({ filepath }, "delete_file", { filepath }, notify("File has been deleted"))
     vim.fn.delete(filepath)
     vim.cmd("bd!")
-    notifications.send("File has been deleted")
   end
 end
 
@@ -398,8 +449,7 @@ function M.create_new_group()
   local groupPath = path .. "/" .. groupName
   vim.fn.system({ "mkdir", "-p", groupPath })
 
-  run({ groupPath }, "add_group", groupPath)
-  notifications.send("Group has been added")
+  run_in_background({ groupPath }, "add_group", { groupPath }, notify("Group has been added"))
 end
 
 ---Adds the group to the project.
@@ -409,8 +459,7 @@ function M.add_group(path)
     return
   end
 
-  run({ path }, "add_group", path)
-  notifications.send("Group has been added")
+  run_in_background({ path }, "add_group", { path }, notify("Group has been added"))
 end
 
 ---Adds the current group to the project.
@@ -426,8 +475,12 @@ function M.rename_group(oldGroupPath, newGroupPath)
     return
   end
 
-  run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
-  notifications.send("Group has been renamed")
+  run_in_background(
+    { oldGroupPath, newGroupPath },
+    "rename_group",
+    { oldGroupPath, newGroupPath },
+    notify("Group has been renamed")
+  )
 end
 
 ---Renames the current group in the project and on disk.
@@ -446,13 +499,16 @@ function M.rename_current_group()
   end
 
   local newGroupPath = vim.fn.expand("%:p:h:h") .. "/" .. newGroupName
-  run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
+  run_in_background(
+    { oldGroupPath, newGroupPath },
+    "rename_group",
+    { oldGroupPath, newGroupPath },
+    notify("Group has been renamed")
+  )
   vim.fn.rename(oldGroupPath, newGroupPath)
 
   local newFilepath = newGroupPath .. "/" .. vim.fn.expand("%:t")
   replace_file(newFilepath)
-
-  notifications.send("Group has been renamed")
 end
 
 ---Moves or renames the group in the project.
@@ -470,11 +526,19 @@ function M.move_or_rename_group(oldGroupPath, newGroupPath)
   local newDir = vim.fn.fnamemodify(newGroupPath, ":h")
 
   if oldDir ~= newDir then
-    run({ oldGroupPath, newGroupPath }, "move_group", oldGroupPath, newGroupPath)
-    notifications.send("Group has been moved")
+    run_in_background(
+      { oldGroupPath, newGroupPath },
+      "move_group",
+      { oldGroupPath, newGroupPath },
+      notify("Group has been moved")
+    )
   else
-    run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
-    notifications.send("Group has been renamed")
+    run_in_background(
+      { oldGroupPath, newGroupPath },
+      "rename_group",
+      { oldGroupPath, newGroupPath },
+      notify("Group has been renamed")
+    )
   end
 end
 
@@ -484,8 +548,7 @@ function M.delete_group(groupPath)
     return
   end
 
-  run({ groupPath }, "delete_group", groupPath)
-  notifications.send("Group has been deleted")
+  run_in_background({ groupPath }, "delete_group", { groupPath }, notify("Group has been deleted"))
 end
 
 ---Deletes the current group from the project and disk.
@@ -500,10 +563,9 @@ function M.delete_current_group()
   vim.cmd("echom ''")
 
   if input == "y" then
-    run({ groupPath }, "delete_group", groupPath)
+    run_in_background({ groupPath }, "delete_group", { groupPath }, notify("Group has been deleted"))
     vim.fn.system({ "rm", "-rf", groupPath })
     vim.cmd("bd!")
-    notifications.send("Group has been deleted")
   end
 end
 
@@ -518,8 +580,12 @@ function M.update_current_file_targets()
   local filename = util.get_filename(filepath) or vim.fn.fnamemodify(filepath, ":t")
 
   run_select_targets("Select Target(s) for " .. filename, nil, function(targets)
-    run({ filepath }, "update_file_targets", filepath, targets)
-    notifications.send("File targets have been updated")
+    run_in_background(
+      { filepath },
+      "update_file_targets",
+      { filepath, targets },
+      notify("File targets have been updated")
+    )
   end)
 end
 
@@ -558,8 +624,11 @@ function M.show_current_file_targets()
   end
 
   local filename = vim.fn.expand("%:t")
-  local targets = M.get_current_file_targets()
-  pickers.show("Target Membership of " .. filename, targets)
+  local filepath = vim.fn.expand("%:p")
+
+  run_in_background({ filepath }, "list_targets_for_file", { filepath }, function(targets)
+    pickers.show("Target Membership of " .. filename, targets)
+  end)
 end
 
 ---Shows the action picker with all available actions.
