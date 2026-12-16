@@ -8,7 +8,8 @@ local it = busted.it
 local describe = busted.describe
 
 local formats = require("xcodebuild.project.formats")
-local manager = require("xcodebuild.project.manager")
+local background = require("xcodebuild.project.background")
+local projectManager = require("xcodebuild.project.manager")
 local xcproj = require("xcodebuild.project.formats.xcproj")
 
 local cwd = vim.fn.getcwd()
@@ -16,6 +17,17 @@ local root
 local project
 local notifications
 local originalNotify = vim.notify
+
+---Project manager that waits until the project is updated.
+local manager = setmetatable({}, {
+  __index = function(_, name)
+    return function(...)
+      local result = projectManager[name](...)
+      assert(background.wait(10000), "The project has not been updated on time")
+      return result
+    end
+  end,
+})
 
 -- JSON5 on purpose: comments, trailing commas, and unquoted keys.
 local demoProject = [[
@@ -852,6 +864,136 @@ local function managerSuite()
       assertNoErrors()
       assert.is_false(exists(home))
       assert.is_nil(findItem({ "JsonApp", "Features", "Home" }))
+    end)
+  end)
+
+  describe("background updates", function()
+    local messages
+
+    before_each(function()
+      messages = {}
+      options.logs.notify = function(message)
+        table.insert(messages, message)
+      end
+    end)
+
+    local function waitForUpdates()
+      assert.is_true(background.wait(30000))
+    end
+
+    it("do not block Neovim", function()
+      local before = readProject()
+      local maxDelay = 0
+      local lastTick = vim.uv.hrtime()
+      local timer = vim.uv.new_timer()
+
+      local function measure()
+        local now = vim.uv.hrtime()
+        maxDelay = math.max(maxDelay, (now - lastTick) / 1e6)
+        lastTick = now
+      end
+      timer:start(0, 5, vim.schedule_wrap(measure))
+
+      projectManager.add_file(root .. "/JsonAppHelper/Nested/New.swift", nil, { createGroups = true })
+      projectManager.move_or_rename_group(root .. home, root .. "/JsonApp/Features/Start")
+
+      assert.is_true(background.is_busy())
+      assert.are.same(before, readProject())
+      assert.are.same({}, messages)
+
+      waitForUpdates()
+      measure()
+      timer:close()
+
+      assertNoErrors()
+      assert.is_true(maxDelay < 250, "Neovim was blocked for " .. maxDelay .. " ms")
+    end)
+
+    it("are executed in order", function()
+      local feature = root .. "/JsonApp/Features/New"
+      projectManager.add_group(feature)
+      projectManager.add_file_to_targets(feature .. "/A.swift", { "JsonApp", "JsonAppTests" })
+      projectManager.rename_file(feature .. "/A.swift", feature .. "/B.swift")
+      projectManager.rename_group(feature, feature .. "er")
+      projectManager.delete_file(root .. homeView)
+      waitForUpdates()
+
+      assertNoErrors()
+      assert.are.same(
+        { "JsonApp/compile-sources", "JsonAppTests/compile-sources" },
+        membership("JsonApp", "Features", "Newer", "B.swift")
+      )
+      assert.is_nil(findItem({ "JsonApp", "Features", "Home", "HomeView.swift" }))
+      assert.are.same({
+        "Group has been added",
+        "File has been renamed",
+        "Group has been renamed",
+        "File has been deleted",
+      }, messages)
+    end)
+
+    it("change files on disk and the current buffer immediately", function()
+      open(homeView)
+      answer("Start.swift")
+      projectManager.rename_current_file()
+
+      assert.is_true(background.is_busy())
+      assert.is_true(exists(home .. "/Start.swift"))
+      assert.are.equal(home .. "/Start.swift", currentFile())
+      waitForUpdates()
+      assertNoErrors()
+    end)
+
+    it("continue after a failure", function()
+      local group = root .. "/JsonApp/New"
+      projectManager.rename_file(root .. "/Nope.swift", root .. "/Nope2.swift")
+      background.run(function()
+        background.system({ "true" })
+      end, function()
+        error("callback error")
+      end)
+      projectManager.add_group(group)
+      pcall(waitForUpdates)
+      waitForUpdates()
+
+      assert.are.equal(1, #notifications)
+      assert.is_not_nil(findItem({ "JsonApp", "New" }))
+      pcall(vim.wait, 50)
+    end)
+
+    it("do not overwrite changes made by other programs", function()
+      projectManager.rename_file(root .. homeView, root .. home .. "/Start.swift")
+      vim.fn.system({ "sed", "-i", "", "s/Example/Changed/", projectFile() })
+      local changed = readProject()
+      waitForUpdates()
+
+      assert.are.equal(1, #notifications)
+      assert.is_not_nil(notifications[1]:find("changed by another program", 1, true))
+      assert.are.same(changed, readProject())
+    end)
+
+    it("are finished before Neovim closes", function()
+      local script = root .. "/quit.lua"
+      vim.fn.writefile({
+        'require("xcodebuild.helpers").validate_project = function() return true end',
+        'require("xcodebuild.core.config").options.logs.notify = function() end',
+        ('require("xcodebuild.project.config").settings.xcodeproj = %q'):format(project),
+        'local manager = require("xcodebuild.project.manager")',
+        ("manager.add_group(%q)"):format(root .. "/JsonApp/First"),
+        ("manager.add_group(%q)"):format(root .. "/JsonApp/Second/Nested"),
+        'vim.cmd("qa!")',
+      }, script)
+
+      -- stylua: ignore
+      vim.fn.system({
+        vim.v.progpath, "--headless", "--clean",
+        "--cmd", "set runtimepath+=" .. cwd,
+        "-c", "luafile " .. script,
+      })
+
+      assertNoErrors()
+      assert.is_not_nil(findItem({ "JsonApp", "First" }))
+      assert.is_not_nil(findItem({ "JsonApp", "Second", "Nested" }))
     end)
   end)
 end
