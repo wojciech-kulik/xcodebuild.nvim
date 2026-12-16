@@ -3,7 +3,9 @@
 ---@brief [[
 ---This module is responsible for managing the project files and groups.
 ---
----It uses the `XcodeProjectCLI` tool to update the Xcode project file.
+---The format of the project file is detected automatically:
+--- - `project.pbxproj` is updated using `XcodeProjectCLI`,
+--- - `project.xcproj` (JSON) is updated using `xcrun xcodeproj` provided by Xcode.
 ---
 ---In general, all functions that take paths as arguments, they don't
 ---change files on disk. These without arguments are interactive and
@@ -21,36 +23,12 @@
 local util = require("xcodebuild.util")
 local helpers = require("xcodebuild.helpers")
 local projectConfig = require("xcodebuild.project.config")
+local formats = require("xcodebuild.project.formats")
 local notifications = require("xcodebuild.broadcasting.notifications")
 local pickers = require("xcodebuild.ui.pickers")
 local config = require("xcodebuild.core.config").options.project_manager
 
 local M = {}
-
----Checks if the `xcp` tool is installed.
----If not, sends an error notification.
----@return boolean
-local function ensure_xcp_tool()
-  if vim.fn.executable("xcp") == 0 then
-    notifications.send_error(
-      "xcp tool not found. Please run `brew install xcp`.\n\n"
-        .. "If you want to suppress this message, disable integration with your file tree plugin in the config."
-    )
-    return false
-  end
-
-  local minRequiredVersion = "0.9.3"
-  local currentVersion = util.shell({ "xcp", "--version" })[1]
-
-  if util.compare_versions(currentVersion, minRequiredVersion) == -1 then
-    notifications.send_error(
-      "xcp tool version is outdated. Please run `brew upgrade xcp` to update to the latest version."
-    )
-    return false
-  end
-
-  return true
-end
 
 ---Searches for a `.xcodeproj` file in the given directory.
 ---
@@ -105,124 +83,49 @@ local function find_xcodeproj_path(path)
   return nil
 end
 
----Iterates over the provided parameters, checking if any parameter is a path.
----If a path is found, it searches for an `.xcodeproj` file starting from that parameter's path.
----Upon finding a `.xcodeproj` file, it inserts the path at the first position of the parameters
----list and returns `true`. If no `.xcodeproj` is found, returns `false`.
+---Returns the project that should be used for the provided {paths}.
 ---
----@param table table # The table into which the `.xcodeproj` path is injected.
----@param params string[] # The list of parameters to search through.
----@return boolean # Returns true if an `.xcodeproj` path is found and injected; otherwise, false.
-local function inject_relative_xcodeproj(table, params)
-  for _, param in ipairs(params) do
-    if vim.startswith(param, "/") then
-      local xcodeproj_path = find_xcodeproj_path(param)
-      if xcodeproj_path then
-        table.insert(params, 1, xcodeproj_path)
-        return true
+---It respects `project_for_path` and `find_xcodeproj` options.
+---If no other project is found, it returns the configured one.
+---@param paths string[]
+---@return string
+local function get_project(paths)
+  local customProject = paths[1] and config.project_for_path(paths[1])
+  if customProject then
+    return customProject
+  end
+
+  if config.find_xcodeproj then
+    for _, path in ipairs(paths) do
+      local xcodeproj = find_xcodeproj_path(path)
+      if xcodeproj then
+        return xcodeproj
       end
     end
   end
 
-  return false
+  return projectConfig.settings.xcodeproj
 end
 
----Finds the first path in the provided parameters.
----@param params string[]
----@return string|nil
-local function find_path_in_params(params)
-  for _, param in ipairs(params) do
-    if vim.startswith(param, "/") then
-      return param
-    end
-  end
-
-  return nil
+---Runs the {action} from the module supporting the format of the project.
+---The project is selected based on {paths}.
+---@param paths string[]
+---@param action string function name from `XcodeProjectFormat`
+---@param ... any arguments passed to the {action} after the project path
+---@return any
+local function run(paths, action, ...)
+  local project = get_project(paths)
+  return formats.for_project(project)[action](project, ...)
 end
 
----Runs the `xcp` tool with the provided action and parameters.
----
----If the output starts with "WARN:", it sends a warning notification and
----returns an empty table.
----
----In case of error, it sends an error notification and returns an empty table.
----@param action string
----@param params string[]|nil
----@return string[]
-local function run(action, params)
-  local allParams = ""
-  local project = projectConfig.settings.xcodeproj
-
-  local path = find_path_in_params(params or {})
-  local customProject = path and config.project_for_path(path)
-
-  params = util.filter(params or {}, function(param)
-    return param ~= ""
-  end)
-
-  if action ~= "list-targets" then
-    table.insert(params, "--project-only")
-  end
-
-  if customProject then
-    table.insert(params, 1, customProject)
-  elseif not config.find_xcodeproj or not inject_relative_xcodeproj(table, params) then
-    table.insert(params, 1, project)
-  end
-
-  for _, param in ipairs(params) do
-    allParams = allParams .. " '" .. param .. "'"
-  end
-
-  local errorFile = "/tmp/xcodebuild_project_manager"
-  local output = util.shell("xcp " .. action .. allParams .. " 2> " .. errorFile)
-
-  if output[#output] == "" then
-    table.remove(output, #output)
-  end
-
-  if output[1] and vim.startswith(output[1], "Warning:") then
-    vim.notify(table.concat(output, "\n"):sub(9), vim.log.levels.WARN)
-    return {}
-  end
-
-  if output[1] and vim.startswith(output[1], "Error:") then
-    vim.notify(table.concat(output, "\n"):sub(7), vim.log.levels.ERROR)
-    return {}
-  end
-
-  local stderr_file = io.open(errorFile, "r")
-  if stderr_file then
-    if stderr_file:read("*all") ~= "" then
-      vim.notify(
-        "Could not update Xcode project file.\n"
-          .. "To see more details please check /tmp/xcodebuild_project_manager.\n"
-          .. "If you are trying to add files to SPM packages, you may want to filter them out in the config using: project_manager.should_update_project.\n"
-          .. "If the error is unexpected, please open an issue on GitHub.",
-        vim.log.levels.ERROR
-      )
-      util.shell("echo '\nCommand:\nxcp " .. action .. allParams .. "' >> " .. errorFile)
-      return {}
-    end
-  end
-
-  return output
-end
-
----Runs the `list_targets` action and returns the output.
----@return string[]
-local function run_list_targets()
-  return run("list-targets")
-end
-
----Runs the `list_targets_for_group` action and returns the output.
----@param groupPath string
----@return string[]
-local function run_list_targets_for_group(groupPath)
-  return run("list-targets", {
-    "--group",
-    groupPath,
-  })
+---Validates the project and checks if the tool required
+---to update the project selected for {path} is installed.
+---If not, sends an error notification.
+---@param path string|nil
+---@return boolean
+local function validate(path)
+  return helpers.validate_project({ requiresXcodeproj = true })
+    and formats.for_project(get_project({ path })).ensure_tool()
 end
 
 ---Gets targets and shows the picker to select them.
@@ -237,7 +140,7 @@ end
 ---@return boolean
 local function run_select_targets(title, opts, callback)
   opts = opts or {}
-  local targets = opts.targets or run_list_targets()
+  local targets = opts.targets or run({}, "list_targets")
 
   if opts.autoselect and #targets == 1 then
     util.call(callback, targets)
@@ -246,130 +149,6 @@ local function run_select_targets(title, opts, callback)
 
   pickers.show_multiselect(title, targets, callback)
   return true
-end
-
----Adds file to the selected targets.
----The group from {filepath} must exist in the project.
----
----If {guessTarget} is `true`, it tries to guess the target for the file.
----If could not find target, it returns a list of all targets.
----@param filepath string
----@param targets string[]
----@param guessTarget boolean
----@param createGroups boolean
----@return string[]
-local function run_add_file(filepath, targets, guessTarget, createGroups)
-  return run("add-file", {
-    "--file",
-    filepath,
-    not guessTarget and "--targets" or "",
-    not guessTarget and table.concat(targets, ",") or "",
-    guessTarget and "--guess-target" or "",
-    createGroups and "--create-groups" or "",
-    "--print-targets",
-  })
-end
-
----Updates the file targets.
----@param filepath string
----@param targets string[]
-local function run_update_file_targets(filepath, targets)
-  local targetsJoined = table.concat(targets, ",")
-  run("set-target", {
-    "--file",
-    filepath,
-    "--targets",
-    targetsJoined,
-  })
-end
-
----Deletes the file from the project.
----@param filepath string
-local function run_delete_file(filepath)
-  run("delete-file", {
-    "--file",
-    filepath,
-  })
-end
-
----Renames the file.
----@param oldPath string
----@param newPath string
-local function run_rename_file(oldPath, newPath)
-  run("rename-file", {
-    "--file",
-    oldPath,
-    "--name",
-    vim.fn.fnamemodify(newPath, ":t"),
-  })
-end
-
----Moves the file.
----@param oldPath string
----@param newPath string
-local function run_move_file(oldPath, newPath)
-  run("move-file", {
-    "--file",
-    oldPath,
-    "--dest",
-    newPath,
-  })
-end
-
----Adds a new group.
----@param path string
-local function run_add_group(path)
-  run("add-group", {
-    "--group",
-    path,
-    "--create-groups",
-  })
-end
-
----Renames the group.
----@param oldPath string
----@param newPath string
-local function run_rename_group(oldPath, newPath)
-  run("rename-group", {
-    "--group",
-    oldPath,
-    "--name",
-    vim.fn.fnamemodify(newPath, ":t"),
-  })
-end
-
----Moves the group.
----@param oldPath string
----@param newPath string
-local function run_move_group(oldPath, newPath)
-  local oldName = vim.fn.fnamemodify(oldPath, ":t")
-  local newName = vim.fn.fnamemodify(newPath, ":t")
-  local destDir = vim.fn.fnamemodify(newPath, ":h")
-
-  run("move-group", {
-    "--group",
-    oldPath,
-    "--dest",
-    destDir,
-  })
-
-  if oldName ~= newName then
-    run("rename-group", {
-      "--group",
-      destDir .. "/" .. oldName,
-      "--name",
-      newName,
-    })
-  end
-end
-
----Deletes the group.
----@param path string
-local function run_delete_group(path)
-  run("delete-group", {
-    "--group",
-    path,
-  })
 end
 
 ---Deletes the current buffer and loads {path}.
@@ -382,7 +161,7 @@ end
 ---It asks for the file name and creates it in the current directory.
 ---It also asks the user to select targets.
 function M.create_new_file()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -410,21 +189,21 @@ end
 ---@param filepath string
 ---@param targets string[]
 function M.add_file_to_targets(filepath, targets)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(filepath) then
     return
   end
 
-  run_add_file(filepath, targets, false, false)
+  run({ filepath }, "add_file", filepath, targets, false, false)
 end
 
 ---Returns all project targets.
 ---@return string[]|nil
 function M.get_project_targets()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate() then
     return
   end
 
-  return run_list_targets()
+  return run({}, "list_targets")
 end
 
 ---Shows the target picker for the {filename}.
@@ -474,7 +253,7 @@ end
 ---@param callback function|nil
 ---@param opts { createGroups: boolean}|nil
 function M.add_file(filepath, callback, opts)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(filepath) then
     return
   end
 
@@ -484,7 +263,7 @@ function M.add_file(filepath, callback, opts)
   ---@param targets string[]|nil
   local function addFileWithTargetPicker(targets)
     show_target_picker(filename, targets, function(selectedTargets)
-      run_add_file(filepath, selectedTargets, false, true)
+      run({ filepath }, "add_file", filepath, selectedTargets, false, true)
       notifications.send(
         '"' .. filename .. '" has been added to target(s): ' .. table.concat(selectedTargets, ", ")
       )
@@ -492,10 +271,10 @@ function M.add_file(filepath, callback, opts)
   end
 
   local function addFileWithGuessing()
-    local output = run_add_file(filepath, {}, true, opts.createGroups)
+    local output = run({ filepath }, "add_file", filepath, {}, true, opts.createGroups)
 
     if #output == 0 or output[1] == "" then
-      local targets = run_list_targets()
+      local targets = run({}, "list_targets")
       addFileWithTargetPicker(targets)
     else
       notifications.send('"' .. filename .. '" has been added to target(s): ' .. table.concat(output, ", "))
@@ -522,7 +301,7 @@ end
 ---@param oldFilePath string
 ---@param newFilePath string
 function M.move_or_rename_file(oldFilePath, newFilePath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(oldFilePath) then
     return
   end
 
@@ -530,10 +309,10 @@ function M.move_or_rename_file(oldFilePath, newFilePath)
   local newDir = vim.fn.fnamemodify(newFilePath, ":h")
 
   if oldDir ~= newDir then
-    run_move_file(oldFilePath, newFilePath)
+    run({ oldFilePath, newFilePath }, "move_file", oldFilePath, newFilePath)
     notifications.send("File has been moved")
   else
-    run_rename_file(oldFilePath, newFilePath)
+    run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
     notifications.send("File has been renamed")
   end
 end
@@ -542,18 +321,18 @@ end
 ---@param oldFilePath string
 ---@param newFilePath string
 function M.rename_file(oldFilePath, newFilePath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(oldFilePath) then
     return
   end
 
-  run_rename_file(oldFilePath, newFilePath)
+  run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
   notifications.send("File has been renamed")
 end
 
 ---Renames the current file in the project and on disk.
 ---Asks the user for the new file name.
 function M.rename_current_file()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -566,7 +345,7 @@ function M.rename_current_file()
   end
 
   local newFilePath = vim.fn.expand("%:p:h") .. "/" .. newFilename
-  run_rename_file(oldFilePath, newFilePath)
+  run({ oldFilePath, newFilePath }, "rename_file", oldFilePath, newFilePath)
   vim.fn.rename(oldFilePath, newFilePath)
   replace_file(newFilePath)
   notifications.send("File has been renamed")
@@ -575,18 +354,18 @@ end
 ---Deletes the file from the project.
 ---@param filepath string
 function M.delete_file(filepath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(filepath) then
     return
   end
 
-  run_delete_file(filepath)
+  run({ filepath }, "delete_file", filepath)
   notifications.send("File has been deleted")
 end
 
 ---Deletes the current file from the project and disk.
 ---Asks the user for confirmation.
 function M.delete_current_file()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -595,7 +374,7 @@ function M.delete_current_file()
   vim.cmd("echom ''")
 
   if input == "y" then
-    run_delete_file(filepath)
+    run({ filepath }, "delete_file", filepath)
     vim.fn.delete(filepath)
     vim.cmd("bd!")
     notifications.send("File has been deleted")
@@ -605,7 +384,7 @@ end
 ---Creates a new group in the project and on disk.
 ---Asks the user for the group name.
 function M.create_new_group()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -619,18 +398,18 @@ function M.create_new_group()
   local groupPath = path .. "/" .. groupName
   vim.fn.system({ "mkdir", "-p", groupPath })
 
-  run_add_group(groupPath)
+  run({ groupPath }, "add_group", groupPath)
   notifications.send("Group has been added")
 end
 
 ---Adds the group to the project.
 ---@param path string
 function M.add_group(path)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(path) then
     return
   end
 
-  run_add_group(path)
+  run({ path }, "add_group", path)
   notifications.send("Group has been added")
 end
 
@@ -643,18 +422,18 @@ end
 ---@param oldGroupPath string
 ---@param newGroupPath string
 function M.rename_group(oldGroupPath, newGroupPath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(oldGroupPath) then
     return
   end
 
-  run_rename_group(oldGroupPath, newGroupPath)
+  run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
   notifications.send("Group has been renamed")
 end
 
 ---Renames the current group in the project and on disk.
 ---Asks the user for the new group name.
 function M.rename_current_group()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -667,7 +446,7 @@ function M.rename_current_group()
   end
 
   local newGroupPath = vim.fn.expand("%:p:h:h") .. "/" .. newGroupName
-  run_rename_group(oldGroupPath, newGroupPath)
+  run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
   vim.fn.rename(oldGroupPath, newGroupPath)
 
   local newFilepath = newGroupPath .. "/" .. vim.fn.expand("%:t")
@@ -683,7 +462,7 @@ end
 ---@param oldGroupPath string
 ---@param newGroupPath string
 function M.move_or_rename_group(oldGroupPath, newGroupPath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(oldGroupPath) then
     return
   end
 
@@ -691,28 +470,28 @@ function M.move_or_rename_group(oldGroupPath, newGroupPath)
   local newDir = vim.fn.fnamemodify(newGroupPath, ":h")
 
   if oldDir ~= newDir then
-    run_move_group(oldGroupPath, newGroupPath)
+    run({ oldGroupPath, newGroupPath }, "move_group", oldGroupPath, newGroupPath)
     notifications.send("Group has been moved")
   else
-    run_rename_group(oldGroupPath, newGroupPath)
+    run({ oldGroupPath, newGroupPath }, "rename_group", oldGroupPath, newGroupPath)
     notifications.send("Group has been renamed")
   end
 end
 
 ---Deletes the group from the project.
 function M.delete_group(groupPath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(groupPath) then
     return
   end
 
-  run_delete_group(groupPath)
+  run({ groupPath }, "delete_group", groupPath)
   notifications.send("Group has been deleted")
 end
 
 ---Deletes the current group from the project and disk.
 ---Asks the user for confirmation.
 function M.delete_current_group()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -721,7 +500,7 @@ function M.delete_current_group()
   vim.cmd("echom ''")
 
   if input == "y" then
-    run_delete_group(groupPath)
+    run({ groupPath }, "delete_group", groupPath)
     vim.fn.system({ "rm", "-rf", groupPath })
     vim.cmd("bd!")
     notifications.send("Group has been deleted")
@@ -731,7 +510,7 @@ end
 ---Updates the file targets in the project.
 ---Asks the user to select the targets.
 function M.update_current_file_targets()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -739,7 +518,7 @@ function M.update_current_file_targets()
   local filename = util.get_filename(filepath) or vim.fn.fnamemodify(filepath, ":t")
 
   run_select_targets("Select Target(s) for " .. filename, nil, function(targets)
-    run_update_file_targets(filepath, targets)
+    run({ filepath }, "update_file_targets", filepath, targets)
     notifications.send("File targets have been updated")
   end)
 end
@@ -754,32 +533,27 @@ end
 ---@param groupPath string
 ---@return string[]|nil
 function M.guess_target(groupPath)
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(groupPath) then
     return
   end
 
-  return run_list_targets_for_group(groupPath)
+  return run({ groupPath }, "guess_targets_for_group", groupPath)
 end
 
 ---Finds the targets for the current file.
 ---@return string[]
 function M.get_current_file_targets()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return {}
   end
 
   local filepath = vim.fn.expand("%:p")
-  local targets = run("list-targets", {
-    "--file",
-    filepath,
-  })
-
-  return targets
+  return run({ filepath }, "list_targets_for_file", filepath)
 end
 
 ---Shows the targets for the current file.
 function M.show_current_file_targets()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 
@@ -790,7 +564,7 @@ end
 
 ---Shows the action picker with all available actions.
 function M.show_action_picker()
-  if not helpers.validate_project({ requiresXcodeproj = true }) or not ensure_xcp_tool() then
+  if not validate(vim.fn.expand("%:p")) then
     return
   end
 

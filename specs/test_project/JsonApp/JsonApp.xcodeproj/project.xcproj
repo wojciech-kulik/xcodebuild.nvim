@@ -1,0 +1,272 @@
+{
+  "organization": "Example",
+  "default-configuration": "Release",
+  "configurations": [
+    { "name": "Debug", "file": "Configs/Debug.xcconfig" },
+    { "name": "Release", "file": "Configs/Release.xcconfig" },
+  ],
+  "localizations": {
+    "development": "en",
+    "supported": [
+      "Base",
+      "pl",
+    ],
+  },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/apple/swift-collections",
+      "version": {
+        "up-to-next-major-version": "1.1.0",
+      },
+    },
+  ],
+  "files": [
+    {
+      "kind": "group",
+      "path": "JsonApp",
+      "children": [
+        {
+          "kind": "group",
+          "path": "Application",
+          "children": [
+            { "path": "JsonApp.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+            { "path": "AppDelegate.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+            {
+              "path": "Constants.swift",
+              "target-membership": [
+                "JsonApp/compile-sources",
+                "JsonAppHelper/compile-sources",
+              ],
+            },
+            { "path": "Info.plist" },
+            { "path": "JsonApp.entitlements" },
+          ],
+        }, {
+          "kind": "group",
+          "path": "Features",
+          "children": [
+            {
+              "kind": "group",
+              "path": "Home",
+              "children": [
+                { "path": "HomeView.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+                { "path": "HomeViewModel.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+              ],
+            }, {
+              "kind": "group",
+              "path": "Settings",
+              "children": [
+                { "path": "SettingsView.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+                { "path": "SettingsViewModel.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+              ],
+            },
+          ],
+        }, {
+          "kind": "group",
+          "path": "Models",
+          "children": [
+            { "path": "Item.swift", "target-membership": [ "JsonApp/compile-sources" ] },
+            {
+              "kind": "version-group",
+              "path": "Database.xcdatamodeld",
+              "current-version": "Database.xcdatamodel",
+              "type": "wrapper.xcdatamodel",
+              "target-membership": [
+                "JsonApp/compile-sources",
+              ],
+              "children": [
+                {
+                  "path": "Database.xcdatamodel",
+                },
+              ],
+            },
+          ],
+        }, {
+          "kind": "group",
+          "path": "Resources",
+          "children": [
+            { "path": "Assets.xcassets", "target-membership": [ "JsonApp/resources" ] },
+            { "path": "animation.json", "target-membership": [ "JsonApp/resources" ] },
+            {
+              "kind": "variant-group",
+              "name": "Localizable.strings",
+              "target-membership": [
+                "JsonApp/resources",
+              ],
+              "children": [
+                {
+                  "path": "en.lproj/Localizable.strings",
+                }, {
+                  "path": "pl.lproj/Localizable.strings",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "path": "JsonAppHelper",
+      "children": [
+        { "path": "main.swift", "target-membership": [ "JsonAppHelper/compile-sources" ] },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "JsonAppKit",
+      "target-membership": [
+        "JsonAppKit",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "JsonAppKit",
+          "exclusions": [
+            "Examples/Example.swift",
+          ],
+        },
+      ],
+    }, {
+      "kind": "group",
+      "path": "JsonAppTests",
+      "children": [
+        {
+          "kind": "group",
+          "path": "Mocks",
+          "children": [
+            { "path": "ItemMock.swift", "target-membership": [ "JsonAppTests/compile-sources" ] },
+          ],
+        },
+        { "path": "HomeViewModelTests.swift", "target-membership": [ "JsonAppTests/compile-sources" ] },
+        { "path": "response.json", "target-membership": [ "JsonAppTests/resources" ] },
+      ],
+    }, {
+      "kind": "group",
+      "path": "Configs",
+      "children": [
+        { "path": "Debug.xcconfig" },
+        { "path": "Release.xcconfig" },
+      ],
+    }, {
+      "kind": "group",
+      "name": "Products",
+      "children": [
+        { "path": "<PRODUCTS>/JsonApp.app", "id": "AA0000000000000000000001", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/JsonAppHelper.app", "id": "AA0000000000000000000002", "type": "wrapper.application", "index": false, "target-membership": [ { "build-phase": "JsonApp/copy/Embed Helper", "code-sign-on-copy": true, "header-preservation": "remove-on-copy" } ] },
+        {
+          "path": "<PRODUCTS>/JsonAppKit.framework",
+          "id": "AA0000000000000000000003",
+          "type": "wrapper.framework",
+          "index": false,
+          "target-membership": [
+            "JsonApp/frameworks",
+            { "build-phase": "JsonApp/copy/Embed Frameworks", "code-sign-on-copy": true, "header-preservation": "remove-on-copy" },
+          ],
+        },
+        { "path": "<PRODUCTS>/JsonAppTests.xctest", "id": "AA0000000000000000000004", "type": "wrapper.cfbundle", "index": false },
+      ],
+    },
+  ],
+  "targets": [
+    {
+      "name": "JsonApp",
+      "id": "BB0000000000000000000001",
+      "product": "Products/JsonApp.app",
+      "product-type": "application",
+      "dependencies": [
+        "JsonAppHelper",
+        "JsonAppKit",
+      ],
+      "build-phases": [
+        {
+          "kind": "script",
+          "name": "Lint",
+          "shell": "/bin/sh",
+          "script": "echo \"lint\"\n",
+        },
+        "compile-sources",
+        "frameworks",
+        "resources",
+        {
+          "kind": "copy",
+          "name": "Embed Frameworks",
+          "bundle-base-path": "frameworks-directory",
+        }, {
+          "kind": "copy",
+          "name": "Embed Helper",
+          "bundle-base-path": "root",
+          "relative-path": "Contents/Library/LoginItems",
+        },
+      ],
+      "package-product-members": [
+        {
+          "package": "swift-collections",
+          "product-name": "Collections",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+      "build-settings": {
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.example.JsonApp",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "JsonAppHelper",
+      "id": "BB0000000000000000000002",
+      "product": "Products/JsonAppHelper.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.example.JsonAppHelper",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "JsonAppKit",
+      "id": "BB0000000000000000000003",
+      "product": "Products/JsonAppKit.framework",
+      "product-type": "framework",
+      "build-phases": [
+        "headers",
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.example.JsonAppKit",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_VERSION": "5.0",
+      },
+    }, {
+      "name": "JsonAppTests",
+      "id": "BB0000000000000000000004",
+      "product": "Products/JsonAppTests.xctest",
+      "product-type": "bundle.unit-test",
+      "test-host-target": "JsonApp",
+      "dependencies": [
+        "JsonApp",
+      ],
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "PRODUCT_BUNDLE_IDENTIFIER": "com.example.JsonAppTests",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SWIFT_VERSION": "5.0",
+      },
+    },
+  ],
+  "build-settings": {
+    "MACOSX_DEPLOYMENT_TARGET": "14.0",
+    "SDKROOT": "macosx",
+  },
+}

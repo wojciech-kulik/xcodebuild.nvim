@@ -13,7 +13,7 @@ local optional_dependencies = {
   {
     binary = "xcp",
     url = "https://github.com/wojciech-kulik/XcodeProjectCLI",
-    message = "Required to automatically update Xcode project when you add, delete, or move your files.",
+    message = "Required to automatically update Xcode project when you add, delete, or move your files. Not needed for projects using the JSON format (project.xcproj).",
   },
   {
     binary = "pymobiledevice3",
@@ -281,7 +281,7 @@ end
 local function check_os()
   local util = require("xcodebuild.util")
   local os = vim.loop.os_uname()
-  local name = os.sysname
+  local name = os and os.sysname
 
   if name == "Darwin" then
     local version = util.shell("sw_vers -productVersion")[1]

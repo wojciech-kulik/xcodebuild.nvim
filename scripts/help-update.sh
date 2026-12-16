@@ -64,4 +64,7 @@ lemmy-help \
   ./lua/xcodebuild/ui/pickers_utils.lua \
   ./lua/xcodebuild/helpers.lua \
   ./lua/xcodebuild/util.lua \
+  ./lua/xcodebuild/project/formats/init.lua \
+  ./lua/xcodebuild/project/formats/pbxproj.lua \
+  ./lua/xcodebuild/project/formats/xcproj.lua \
   >doc/xcodebuild.txt
