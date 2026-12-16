@@ -13,7 +13,7 @@
 ---
 ---External tools
 --- - `xcbeautify` to format Xcode logs (you can set a different tool or disable formatting in the config).
---- - `XcodeProjectCLI` to manage project files within Neovim.
+--- - `XcodeProjectCLI` to manage project files within Neovim (not needed for projects using the JSON format - `project.xcproj`).
 --- - `pymobiledevice3` to debug on physical devices and/or run apps on devices below iOS 17.
 --- - `jq` to get some information from `pymobiledevice3`.
 --- - `xcode-build-server` to make LSP work properly with xcodeproj/xcworkspace.

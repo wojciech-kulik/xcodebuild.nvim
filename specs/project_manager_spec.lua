@@ -29,11 +29,17 @@ local function setFilePath(filepath)
   end
 end
 
+---@type "pbxproj"|"xcproj"
+local format = "pbxproj"
+
+---Content of the test project converted to the JSON format.
+---@type string[]|nil
+local convertedProject = nil
+
 ---@param groupName string
----@param expectedResult boolean|nil
-local function assertGroupInProject(groupName, expectedResult)
+---@return boolean
+local function isGroupInPbxproj(groupName)
   local lines = vim.fn.readfile(projectRoot .. "XcodebuildNvimApp.xcodeproj/project.pbxproj")
-  local found = false
   local expectedLines = {
     "path = " .. groupName .. ";",
     'sourceTree = "<group>";',
@@ -44,15 +50,40 @@ local function assertGroupInProject(groupName, expectedResult)
       string.find(lines[i], expectedLines[1], 1, true)
       and string.find(lines[i + 1], expectedLines[2], 1, true)
     then
-      found = true
-      break
+      return true
     end
   end
+
+  return false
+end
+
+---@param groupName string
+---@return boolean
+local function isGroupInXcproj(groupName)
+  local projectFile = projectRoot .. "XcodebuildNvimApp.xcodeproj/project.xcproj"
+  local json = vim.json.decode(vim.fn.system({ "plutil", "-convert", "json", "-o", "-", projectFile }))
+
+  local function hasGroup(items)
+    for _, item in ipairs(items or {}) do
+      if item.kind == "group" and item.path == groupName or hasGroup(item.children) then
+        return true
+      end
+    end
+    return false
+  end
+
+  return hasGroup(json.files)
+end
+
+---@param groupName string
+---@param expectedResult boolean|nil
+local function assertGroupInProject(groupName, expectedResult)
+  local isInProject = format == "xcproj" and isGroupInXcproj or isGroupInPbxproj
 
   if expectedResult == nil then
     expectedResult = true
   end
-  assert.are.equal(expectedResult, found)
+  assert.are.equal(expectedResult, isInProject(groupName))
 end
 
 ---@param filepath string
@@ -69,7 +100,20 @@ local function mock()
   end
 
   util.shell("rm -rf specs/tmp")
-  util.shell("cp -r specs/test_project specs/tmp")
+  util.shell("mkdir specs/tmp")
+  util.shell("cp -r specs/test_project/XcodebuildNvimApp specs/tmp/")
+
+  if format == "xcproj" then
+    local xcodeproj = projectRoot .. "XcodebuildNvimApp.xcodeproj"
+
+    if not convertedProject then
+      vim.fn.system({ "xcodebuild", "-project", xcodeproj, "-convert-project", "xcproj" })
+      convertedProject = vim.fn.readfile(xcodeproj .. "/project.xcproj", "b")
+    end
+
+    vim.fn.delete(xcodeproj .. "/project.pbxproj")
+    vim.fn.writefile(convertedProject, xcodeproj .. "/project.xcproj", "b")
+  end
 
   require("xcodebuild.project.config").settings.xcodeproj = projectRoot .. "XcodebuildNvimApp.xcodeproj"
   require("xcodebuild.core.config").options.logs.notify = function(_, _) end
@@ -106,7 +150,7 @@ end
 -------------------------------------------------------------------------
 -------------------------------------------------------------------------
 
-describe("ensure", function()
+local function suite()
   before_each(function()
     mock()
   end)
@@ -331,6 +375,25 @@ describe("ensure", function()
           "",
           "Helpers",
         }
+
+        if format == "xcproj" then
+          local xcproj = require("xcodebuild.project.formats.xcproj")
+          local originalListTargets = xcproj.list_targets
+          local originalAddFile = xcproj.add_file
+          xcproj.list_targets = function()
+            xcproj.list_targets = originalListTargets
+            return { "Helpers" }
+          end
+          xcproj.add_file = function()
+            xcproj.add_file = originalAddFile
+            return {}
+          end
+          manager.add_file(newFilePath, function()
+            callbackCalled = true
+          end, { createGroups = true })
+          return
+        end
+
         util.shell = function(...)
           counter = counter + 1
           if counter <= 3 then
@@ -662,4 +725,25 @@ describe("ensure", function()
       end)
     end)
   end)
+end
+
+describe("ensure", function()
+  before_each(function()
+    format = "pbxproj"
+  end)
+
+  suite()
 end)
+
+-- JSON format is supported only by the latest Xcode.
+if require("xcodebuild.project.formats.xcproj").is_tool_available() then
+  describe("ensure xcproj", function()
+    before_each(function()
+      format = "xcproj"
+    end)
+
+    suite()
+  end)
+else
+  print("Skipping xcproj tests: `xcrun xcodeproj` is not available")
+end

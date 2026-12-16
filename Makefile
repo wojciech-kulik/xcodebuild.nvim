@@ -28,7 +28,7 @@ help-update:
 
 # Runs tests
 test:
-	 nvim --headless --noplugin -u scripts/minimal_init.lua -c "PlenaryBustedDirectory specs/ { minimal_init = './scripts/minimal_init.lua' }"
+	 nvim --headless --noplugin -u scripts/minimal_init.lua -c "PlenaryBustedDirectory specs/ { minimal_init = './scripts/minimal_init.lua', timeout = 300000 }"
 
 # Installs dependencies for plugin usage
 install:

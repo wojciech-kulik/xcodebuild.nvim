@@ -61,6 +61,9 @@ Picker Actions ································�
 Utils For Pickers ································ |xcodebuild.ui.pickers_utils|
 Helpers ··················································· |xcodebuild.helpers|
 Lua Utils ···················································· |xcodebuild.util|
+Project Formats ··································· |xcodebuild.project.formats|
+Project Format: pbxproj ··················· |xcodebuild.project.formats.pbxproj|
+Project Format: xcproj (JSON) ·············· |xcodebuild.project.formats.xcproj|
 
 ==============================================================================
 Introduction                                                        *xcodebuild*
@@ -350,7 +353,7 @@ Neovim environment
 
 External tools
  - `xcbeautify` to format Xcode logs (you can set a different tool or disable formatting in the config).
- - `XcodeProjectCLI` to manage project files within Neovim.
+ - `XcodeProjectCLI` to manage project files within Neovim (not needed for projects using the JSON format - `project.xcproj`).
  - `pymobiledevice3` to debug on physical devices and/or run apps on devices below iOS 17.
  - `jq` to get some information from `pymobiledevice3`.
  - `xcode-build-server` to make LSP work properly with xcodeproj/xcworkspace.
@@ -2302,7 +2305,9 @@ Project Manager                                     *xcodebuild.project.manager*
                                                     *xcodebuild.project-manager*
 This module is responsible for managing the project files and groups.
 
-It uses the `XcodeProjectCLI` tool to update the Xcode project file.
+The format of the project file is detected automatically:
+ - `project.pbxproj` is updated using `XcodeProjectCLI`,
+ - `project.xcproj` (JSON) is updated using `xcrun xcodeproj` provided by Xcode.
 
 In general, all functions that take paths as arguments, they don't
 change files on disk. These without arguments are interactive and
@@ -5565,6 +5570,205 @@ M.get_project_root()                          *xcodebuild.util.get_project_root*
 
   Returns: ~
     (string)
+
+
+==============================================================================
+Project Formats                                     *xcodebuild.project.formats*
+
+This module detects the format of the Xcode project file and returns
+the module that is able to read and update it.
+
+Supported formats:
+ - `project.pbxproj` - classic format, managed by `xcp`.
+ - `project.xcproj` - JSON format, managed by `xcrun xcodeproj`.
+
+                                 *xcodebuild.project.formats.XcodeProjectFormat*
+XcodeProjectFormat
+  All paths are absolute. Functions only update the project file, they don't change files on disk.
+  Errors are presented to the user, functions returning targets return then an empty table.
+
+  Fields: ~
+    {ensure_tool}              (fun():boolean) checks if the required tool is installed, if not sends an error
+    {list_targets}             (fun(project:string):string[])
+    {list_targets_for_file}    (fun(project:string,filepath:string):string[])
+    {guess_targets_for_group}  (fun(project:string,groupPath:string):string[])
+    {add_file}                 (fun(project:string,filepath:string,targets:string[],guessTarget:boolean,createGroups:boolean|nil):string[])
+    {update_file_targets}      (fun(project:string,filepath:string,targets:string[]))
+    {delete_file}              (fun(project:string,filepath:string))
+    {rename_file}              (fun(project:string,oldPath:string,newPath:string))
+    {move_file}                (fun(project:string,oldPath:string,newPath:string))
+    {add_group}                (fun(project:string,path:string))
+    {rename_group}             (fun(project:string,oldPath:string,newPath:string))
+    {move_group}               (fun(project:string,oldPath:string,newPath:string))
+    {delete_group}             (fun(project:string,path:string))
+
+
+M.for_project({project})                *xcodebuild.project.formats.for_project*
+  Returns the module supporting the format used by {project}.
+
+  Parameters: ~
+    {project}  (string) path to `.xcodeproj`
+
+  Returns: ~
+    (XcodeProjectFormat)
+
+
+==============================================================================
+Project Format: pbxproj                     *xcodebuild.project.formats.pbxproj*
+
+This module is responsible for reading and updating Xcode projects
+that use the classic format (`project.pbxproj`).
+
+It uses the `XcodeProjectCLI` tool to update the Xcode project file.
+
+See: https://github.com/wojciech-kulik/XcodeProjectCLI
+
+                                *xcodebuild.project.formats.pbxproj.ensure_tool*
+M.ensure_tool()
+
+
+                               *xcodebuild.project.formats.pbxproj.list_targets*
+M.list_targets()
+
+
+                      *xcodebuild.project.formats.pbxproj.list_targets_for_file*
+M.list_targets_for_file()
+
+
+                    *xcodebuild.project.formats.pbxproj.guess_targets_for_group*
+M.guess_targets_for_group()
+
+
+                                   *xcodebuild.project.formats.pbxproj.add_file*
+M.add_file()
+
+
+                        *xcodebuild.project.formats.pbxproj.update_file_targets*
+M.update_file_targets()
+
+
+                                *xcodebuild.project.formats.pbxproj.delete_file*
+M.delete_file()
+
+
+                                *xcodebuild.project.formats.pbxproj.rename_file*
+M.rename_file()
+
+
+                                  *xcodebuild.project.formats.pbxproj.move_file*
+M.move_file()
+
+
+                                  *xcodebuild.project.formats.pbxproj.add_group*
+M.add_group()
+
+
+                               *xcodebuild.project.formats.pbxproj.rename_group*
+M.rename_group()
+
+
+                                 *xcodebuild.project.formats.pbxproj.move_group*
+M.move_group()
+
+
+                               *xcodebuild.project.formats.pbxproj.delete_group*
+M.delete_group()
+
+
+==============================================================================
+Project Format: xcproj (JSON)                *xcodebuild.project.formats.xcproj*
+
+This module is responsible for reading and updating Xcode projects
+that use the JSON format (`project.xcproj`).
+
+The project is updated using `xcrun xcodeproj`, which is a part of Xcode.
+
+Some operations are not available in this tool: renaming, moving, and changing
+target membership of files nested in synchronized folders. In these cases, the JSON
+is modified directly on a temporary copy, which is then validated and formatted
+by Xcode (`xcodebuild -convert-project`). The original file is replaced
+only if Xcode accepts the updated project.
+
+                                *xcodebuild.project.formats.xcproj.XcprojFormat*
+XcprojFormat : XcodeProjectFormat
+
+
+                                  *xcodebuild.project.formats.xcproj.XcprojNode*
+XcprojNode
+  Item from the project navigator.
+
+  Fields: ~
+    {item}     (table) decoded JSON object
+    {kind}     (string) file|group|folder|variant-group|version-group|root
+    {parent}   (XcprojNode|nil)
+    {path}     (string|nil) absolute path on disk, nil if unknown (ex. products)
+    {hasPath}  (boolean) false if the item doesn't represent anything on disk
+    {address}  (string) path in the project navigator, empty for the root
+
+
+                              *xcodebuild.project.formats.xcproj.XcprojDocument*
+XcprojDocument
+
+  Fields: ~
+    {project}  (string) path to `.xcodeproj`
+    {rootDir}  (string)
+    {json}     (table)
+    {root}     (XcprojNode)
+    {nodes}    (XcprojNode[]) all items, parents always precede their children
+
+
+                           *xcodebuild.project.formats.xcproj.is_tool_available*
+M.is_tool_available()
+  -------------
+  -- API ------
+  -------------
+  Checks if the selected Xcode provides the `xcodeproj` tool.
+
+  `xcrun` falls back to `PATH`, where it could find the Ruby gem with the same name
+  (installed with CocoaPods), so the tool must be located next to `xcodebuild`.
+
+  Returns: ~
+    (boolean)
+
+
+                                 *xcodebuild.project.formats.xcproj.ensure_tool*
+M.ensure_tool()
+
+
+                                *xcodebuild.project.formats.xcproj.list_targets*
+M.list_targets()
+
+
+                       *xcodebuild.project.formats.xcproj.list_targets_for_file*
+M.list_targets_for_file()
+
+
+                     *xcodebuild.project.formats.xcproj.guess_targets_for_group*
+M.guess_targets_for_group()
+
+
+                                    *xcodebuild.project.formats.xcproj.add_file*
+M.add_file()
+
+
+                         *xcodebuild.project.formats.xcproj.update_file_targets*
+M.update_file_targets()
+
+
+                                 *xcodebuild.project.formats.xcproj.delete_file*
+M.delete_file()
+
+
+                                   *xcodebuild.project.formats.xcproj.move_file*
+M.move_file()
+
+
+                                   *xcodebuild.project.formats.xcproj.add_group*
+M.add_group()
+
+
+                                  *xcodebuild.project.formats.xcproj.move_group*
+M.move_group()
 
 
 vim:tw=78:ts=8:noet:ft=help:norl:
