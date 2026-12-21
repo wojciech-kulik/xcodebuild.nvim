@@ -1,0 +1,22 @@
+{
+  buildErrors = { {
+      columnNumber = 22,
+      filename = "EventListView",
+      filepath = "/Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/EventListView.swift",
+      lineNumber = 35,
+      message = { "type 'CalendarEvent' has no member 'allEvents'", "33 |         case .upcoming:", "34 |             CalendarEvent", "35 |                 .allEvents" }
+    } },
+  buildWarnings = { {
+      columnNumber = 30,
+      filename = "AppCoordinator",
+      filepath = "/Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/AppCoordinator.swift",
+      lineNumber = 13,
+      message = { "conformance of 'AppCoordinator' to protocol 'Coordinator' crosses into main actor-isolated code and can cause data races", "11 |", "12 | final class AppCoordinator: Coordinator {", "13 |     func start() {}" }
+    } },
+  failedTestsCount = 0,
+  output = {},
+  testErrors = {},
+  tests = {},
+  testsCount = 0,
+  usesSwiftTesting = false
+}
