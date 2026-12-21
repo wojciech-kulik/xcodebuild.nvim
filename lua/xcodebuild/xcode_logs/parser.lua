@@ -289,6 +289,8 @@ local function flush_warning(message)
       and item.lineNumber == lineData.lineNumber
       and item.message[1] == lineData.message[1]
     then
+      lineType = BEGIN
+      lineData = {}
       return
     end
   end
