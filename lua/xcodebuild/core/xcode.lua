@@ -630,6 +630,14 @@ function M.install_app_on_device(destination, appPath, callback)
   })
 end
 
+---Returns whether a `simctl` exit {code} means the simulator is not booted.
+---Xcode 27.3+ exits with 53 (connection abort) instead of 149.
+---@param code number
+---@return boolean
+local function is_simulator_not_booted(code)
+  return code == 149 or code == 53
+end
+
 ---Installs the application on simulator.
 ---@param destination string
 ---@param appPath string
@@ -645,7 +653,7 @@ function M.install_app_on_simulator(destination, appPath, bootIfNeeded, callback
     on_exit = function(_, code, _)
       if code == 0 then
         util.call(callback)
-      elseif code == 149 and bootIfNeeded then
+      elseif is_simulator_not_booted(code) and bootIfNeeded then
         notifications.send("Booting the simulator...")
 
         M.boot_simulator(destination, function(success)
@@ -655,7 +663,7 @@ function M.install_app_on_simulator(destination, appPath, bootIfNeeded, callback
             notifications.send_warning("Make sure that the simulator is booted.")
           end
         end)
-      elseif code == 149 then
+      elseif is_simulator_not_booted(code) then
         notifications.send_warning("Make sure that the simulator is booted.")
       else
         notifications.send_error("Could not install app (code: " .. code .. ")")
@@ -789,7 +797,7 @@ function M.launch_app_on_simulator(destination, bundleId, waitForDebugger, callb
     on_exit = function(_, code, _)
       if code ~= 0 then
         notifications.send_error("Could not launch app (code: " .. code .. ")")
-        if code == 149 then
+        if is_simulator_not_booted(code) then
           notifications.send_warning("Make sure that the simulator is booted")
         end
       end
