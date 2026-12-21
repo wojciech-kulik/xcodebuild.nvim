@@ -382,4 +382,14 @@ describe("ENSURE parse_logs", function()
       assert.are.same(expectedResult, result)
     end)
   end)
+
+  --
+  -- duplicate warnings
+  --
+  describe("WHEN the same warning is printed twice before an error", function()
+    it("THEN should still set the build error", function()
+      local expectedResult, result = runTestCase(29)
+      assert.are.same(expectedResult, result)
+    end)
+  end)
 end)

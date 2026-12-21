@@ -1,0 +1,37 @@
+SwiftCompile normal arm64 /Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/AppCoordinator.swift (in target 'CalendarEventDemo' from project 'CalendarEventDemo')
+    cd /Users/john/repositories/calendar-app-ios/DemoApp
+    builtin-SwiftPerFileCompile AppCoordinator.swift
+
+/Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/AppCoordinator.swift:13:30: warning: conformance of 'AppCoordinator' to protocol 'Coordinator' crosses into main actor-isolated code and can cause data races
+11 |
+12 | final class AppCoordinator: Coordinator {
+13 |     func start() {}
+   |          `- warning: conformance of 'AppCoordinator' to protocol 'Coordinator' crosses into main actor-isolated code and can cause data races
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ CalendarEventDemo (in target 'CalendarEventDemo' from project 'CalendarEventDemo')
+    cd /Users/john/repositories/calendar-app-ios/DemoApp
+
+/Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/AppCoordinator.swift:13:30: warning: conformance of 'AppCoordinator' to protocol 'Coordinator' crosses into main actor-isolated code and can cause data races
+11 |
+12 | final class AppCoordinator: Coordinator {
+13 |     func start() {}
+   |          `- warning: conformance of 'AppCoordinator' to protocol 'Coordinator' crosses into main actor-isolated code and can cause data races
+
+SwiftCompile normal arm64 /Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/EventListView.swift (in target 'CalendarEventDemo' from project 'CalendarEventDemo')
+    cd /Users/john/repositories/calendar-app-ios/DemoApp
+    builtin-SwiftPerFileCompile EventListView.swift
+
+/Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/EventListView.swift:35:22: error: type 'CalendarEvent' has no member 'allEvents'
+33 |         case .upcoming:
+34 |             CalendarEvent
+35 |                 .allEvents
+   |                  `- error: type 'CalendarEvent' has no member 'allEvents'
+36 |         }
+
+** BUILD FAILED **
+
+
+The following build commands failed:
+	SwiftCompile normal arm64 /Users/john/repositories/calendar-app-ios/DemoApp/CalendarEventDemo/EventListView.swift (in target 'CalendarEventDemo' from project 'CalendarEventDemo')
+	Building project CalendarEventDemo with scheme CalendarEventDemo
+(2 failures)
